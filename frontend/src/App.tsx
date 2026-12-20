@@ -1,75 +1,187 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
+import { API_URL } from './lib/api';
+import './App.css';
+
+interface Task {
+  id: string;
+  title: string;
+  description: string | null;
+  priority: 'low' | 'medium' | 'high';
+  done: boolean;
+}
 
 function App() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [token, setToken] = useState(
-    localStorage.getItem('token') || ''
+    () => localStorage.getItem('token') ?? ''
   );
-
+  const [isRegister, setIsRegister] = useState(false);
+  const [tasks, setTasks] = useState<Task[]>([]);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [priority, setPriority] = useState('medium');
+  const [priority, setPriority] = useState<Task['priority']>('medium');
   const [message, setMessage] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [refresh, setRefresh] = useState(0);
 
-  async function login() {
+  function handleLogout() {
+    localStorage.removeItem('token');
+    setToken('');
+    setTasks([]);
+    setEmail('');
+    setPassword('');
+    setTitle('');
+    setDescription('');
+    setPriority('medium');
+    setMessage('');
+    setIsRegister(false);
+  }
+
+  async function handleAuth(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setLoading(true);
+    setMessage('');
+
     try {
-      const response = await fetch('http://localhost:3000/auth/login', {
+      const endpoint = isRegister ? 'register' : 'login';
+
+      const response = await fetch(`${API_URL}/auth/${endpoint}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({
+          email: email.trim(),
+          password,
+        }),
       });
 
       const data = await response.json();
 
       if (!response.ok) {
-        setMessage('Login gagal');
+        setMessage(
+          Array.isArray(data.message)
+            ? data.message.join(', ')
+            : data.message || 'Autentikasi gagal'
+        );
+        return;
+      }
+
+      if (isRegister) {
+        setMessage('Registrasi berhasil. Silakan login.');
+        setIsRegister(false);
+        setPassword('');
+        return;
+      }
+
+      if (!data.accessToken) {
+        setMessage('Token tidak ditemukan.');
         return;
       }
 
       localStorage.setItem('token', data.accessToken);
       setToken(data.accessToken);
-      setMessage('Login berhasil');
-    } catch {
+      setPassword('');
+      setMessage('');
+    } catch (error) {
+      console.error(error);
       setMessage('Gagal terhubung ke backend');
+    } finally {
+      setLoading(false);
     }
   }
 
-  async function addTask() {
+  useEffect(() => {
+    if (!token) return;
+
+    const controller = new AbortController();
+
+    async function getTasks() {
+      try {
+        const response = await fetch(`${API_URL}/tasks`, {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+          signal: controller.signal,
+        });
+
+        if (response.status === 401) {
+          handleLogout();
+          setMessage('Sesi berakhir. Silakan login kembali.');
+          return;
+        }
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          setMessage(data.message || 'Gagal mengambil task');
+          return;
+        }
+
+        setTasks(Array.isArray(data) ? data : data.data ?? []);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+
+        console.error(error);
+        setMessage('Gagal terhubung ke backend');
+      }
+    }
+
+    void getTasks();
+
+    return () => controller.abort();
+  }, [token, refresh]);
+
+  async function handleAddTask(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setLoading(true);
+    setMessage('');
+
     try {
-      const response = await fetch('http://localhost:3000/tasks', {
+      const response = await fetch(`${API_URL}/tasks`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
-          title,
-          description,
+          title: title.trim(),
+          description: description.trim(),
           priority,
         }),
       });
 
-      if (!response.ok) {
-        setMessage('Gagal menambahkan task');
+      if (response.status === 401) {
+        handleLogout();
+        setMessage('Sesi berakhir. Silakan login kembali.');
         return;
       }
 
-      setMessage('Task berhasil ditambahkan');
+      if (!response.ok) {
+        const data = await response.json();
+
+        setMessage(
+          Array.isArray(data.message)
+            ? data.message.join(', ')
+            : data.message || 'Gagal menambahkan task'
+        );
+        return;
+      }
+
       setTitle('');
       setDescription('');
       setPriority('medium');
-    } catch {
+      setMessage('Task berhasil ditambahkan');
+      setRefresh((prev) => prev + 1);
+    } catch (error) {
+      console.error(error);
       setMessage('Gagal terhubung ke backend');
+    } finally {
+      setLoading(false);
     }
-  }
-
-  function logout() {
-    localStorage.removeItem('token');
-    setToken('');
-    setMessage('');
   }
 
   return (
@@ -77,67 +189,127 @@ function App() {
       <h1>Task Manager</h1>
 
       {!token ? (
-        <div>
-          <h2>Login</h2>
+        <>
+          <h2>{isRegister ? 'Register' : 'Login'}</h2>
 
-          <input
-            type="email"
-            placeholder="Email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-          />
+          <form onSubmit={handleAuth}>
+            <input
+              type="email"
+              placeholder="Email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              required
+            />
 
-          <br /><br />
+            <br />
+            <br />
 
-          <input
-            type="password"
-            placeholder="Password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
+            <input
+              type="password"
+              placeholder="Password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              minLength={8}
+              required
+            />
 
-          <br /><br />
+            <br />
+            <br />
 
-          <button onClick={login}>Login</button>
-        </div>
+            <button type="submit" disabled={loading}>
+              {loading
+                ? 'Loading...'
+                : isRegister
+                  ? 'Register'
+                  : 'Login'}
+            </button>
+          </form>
+
+          <br />
+
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => {
+              setIsRegister(!isRegister);
+              setMessage('');
+              setPassword('');
+            }}
+          >
+            {isRegister
+              ? 'Sudah punya akun? Login'
+              : 'Belum punya akun? Register'}
+          </button>
+
+          {message && <p>{message}</p>}
+        </>
       ) : (
-        <div>
-          <button onClick={logout}>Logout</button>
+        <>
+          <button onClick={handleLogout} disabled={loading}>
+            Logout
+          </button>
 
           <h2>Tambah Task</h2>
 
-          <input
-            placeholder="Judul task"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-          />
+          <form onSubmit={handleAddTask}>
+            <input
+              type="text"
+              placeholder="Judul task"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              required
+            />
 
-          <br /><br />
+            <br />
+            <br />
 
-          <textarea
-            placeholder="Deskripsi task"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-          />
+            <textarea
+              placeholder="Deskripsi task"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+            />
 
-          <br /><br />
+            <br />
+            <br />
 
-          <select
-            value={priority}
-            onChange={(e) => setPriority(e.target.value)}
-          >
-            <option value="low">Low</option>
-            <option value="medium">Medium</option>
-            <option value="high">High</option>
-          </select>
+            <select
+              value={priority}
+              onChange={(e) =>
+                setPriority(e.target.value as Task['priority'])
+              }
+            >
+              <option value="low">Low</option>
+              <option value="medium">Medium</option>
+              <option value="high">High</option>
+            </select>
 
-          <br /><br />
+            <br />
+            <br />
 
-          <button onClick={addTask}>Tambah Task</button>
-        </div>
+            <button type="submit" disabled={loading}>
+              {loading ? 'Menyimpan...' : 'Tambah Task'}
+            </button>
+          </form>
+
+          {message && <p>{message}</p>}
+
+          <h2>Daftar Task</h2>
+
+          {tasks.length === 0 ? (
+            <p>Belum ada task</p>
+          ) : (
+            tasks.map((task) => (
+              <div key={task.id}>
+                <h3>{task.title}</h3>
+                <p>{task.description}</p>
+                <p>Prioritas: {task.priority}</p>
+                <p>Status: {task.done ? 'Selesai' : 'Belum selesai'}</p>
+                <hr />
+              </div>
+            ))
+          )}
+        </>
       )}
-
-      <p>{message}</p>
     </div>
   );
 }

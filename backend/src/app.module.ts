@@ -8,12 +8,10 @@ import { TasksModule } from './tasks/tasks.module.js';
 
 @Module({
   imports: [
-    ConfigModule.forRoot({
-      isGlobal: true,
-    }),
-    AuthModule,
+    ConfigModule.forRoot({ isGlobal: true }),
     PrismaModule,
     TasksModule,
+    AuthModule,
   ],
   controllers: [AppController],
   providers: [AppService],
